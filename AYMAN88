@@ -1,0 +1,143 @@
+-- 1. المستخدمون والصلاحيات
+CREATE TABLE users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    full_name TEXT NOT NULL,
+    phone TEXT,
+    role TEXT NOT NULL CHECK (role IN ('admin', 'cashier', 'technician')),
+    pin_hash TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 2. العملاء والموردون
+CREATE TABLE contacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    phone TEXT,
+    national_id TEXT,
+    type TEXT NOT NULL CHECK (type IN ('customer', 'supplier', 'both')),
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 3. التصنيفات (أجهزة، إكسسوارات، قطع غيار)
+CREATE TABLE categories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('device', 'accessory', 'spare_part'))
+);
+
+-- 4. المنتجات (الإكسسوارات وقطع الغيار والنماذج)
+CREATE TABLE products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    category_id INTEGER NOT NULL REFERENCES categories(id),
+    sku TEXT UNIQUE,
+    barcode TEXT UNIQUE,
+    name TEXT NOT NULL,
+    brand TEXT,
+    model TEXT,
+    cost_price REAL NOT NULL DEFAULT 0,
+    sell_price REAL NOT NULL DEFAULT 0,
+    stock_qty INTEGER NOT NULL DEFAULT 0,
+    min_stock_alert INTEGER NOT NULL DEFAULT 3,
+    tracks_imei INTEGER NOT NULL DEFAULT 0,
+    warranty_days INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1
+);
+
+-- 5. الأجهزة ذات الرقم التسلسلي / IMEI (جديد أو مستعمل)
+CREATE TABLE device_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    imei_1 TEXT NOT NULL UNIQUE,
+    imei_2 TEXT,
+    color TEXT,
+    storage_gb INTEGER,
+    battery_health INTEGER,
+    condition TEXT NOT NULL CHECK (condition IN ('new', 'used', 'refurbished')),
+    status TEXT NOT NULL DEFAULT 'in_stock'
+        CHECK (status IN ('in_stock', 'reserved', 'sold', 'in_repair', 'returned')),
+    purchase_price REAL NOT NULL DEFAULT 0,
+    supplier_id INTEGER REFERENCES contacts(id),
+    warranty_end_date TEXT,
+    notes TEXT
+);
+
+-- 6. الفواتير (بيع، شراء مستعمل، مرتجع)
+CREATE TABLE invoices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_number TEXT NOT NULL UNIQUE,
+    invoice_type TEXT NOT NULL CHECK (invoice_type IN ('sale', 'purchase_used', 'return')),
+    contact_id INTEGER REFERENCES contacts(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    subtotal REAL NOT NULL DEFAULT 0,
+    discount REAL NOT NULL DEFAULT 0,
+    tax_amount REAL NOT NULL DEFAULT 0,
+    total REAL NOT NULL DEFAULT 0,
+    paid_amount REAL NOT NULL DEFAULT 0,
+    payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'card', 'cliq', 'credit', 'mixed')),
+    status TEXT NOT NULL DEFAULT 'paid' CHECK (status IN ('paid', 'partial', 'unpaid', 'cancelled')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 7. بنود الفاتورة
+CREATE TABLE invoice_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    device_item_id INTEGER REFERENCES device_items(id),
+    qty INTEGER NOT NULL DEFAULT 1,
+    unit_price REAL NOT NULL,
+    discount REAL NOT NULL DEFAULT 0,
+    line_total REAL NOT NULL
+);
+
+-- 8. تذاكر الصيانة
+CREATE TABLE repair_tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_number TEXT NOT NULL UNIQUE,
+    customer_id INTEGER NOT NULL REFERENCES contacts(id),
+    technician_id INTEGER REFERENCES users(id),
+    device_brand TEXT NOT NULL,
+    device_model TEXT NOT NULL,
+    imei TEXT,
+    passcode_or_pattern TEXT,
+    reported_issue TEXT NOT NULL,
+    physical_notes TEXT,
+    status TEXT NOT NULL DEFAULT 'received'
+        CHECK (status IN ('received', 'diagnosing', 'waiting_parts', 'ready', 'delivered', 'cancelled')),
+    estimated_cost REAL NOT NULL DEFAULT 0,
+    deposit_paid REAL NOT NULL DEFAULT 0,
+    final_cost REAL NOT NULL DEFAULT 0,
+    warranty_days INTEGER NOT NULL DEFAULT 30,
+    invoice_id INTEGER REFERENCES invoices(id),
+    received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    delivered_at TEXT
+);
+
+-- 9. قطع الغيار المستخدمة في تذكرة الصيانة
+CREATE TABLE repair_parts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL REFERENCES repair_tickets(id) ON DELETE CASCADE,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    qty INTEGER NOT NULL DEFAULT 1,
+    unit_cost REAL NOT NULL,
+    unit_price REAL NOT NULL
+);
+
+-- 10. سجل حركات المخزون (للمراجعة والتدقيق)
+CREATE TABLE stock_movements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    movement_type TEXT NOT NULL CHECK (movement_type IN ('in', 'out', 'repair_use', 'adjustment')),
+    qty_change INTEGER NOT NULL,
+    reference_type TEXT,
+    reference_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- فهارس لتسريع البحث في الكاشير والصيانة
+CREATE INDEX idx_products_barcode ON products(barcode);
+CREATE INDEX idx_device_items_imei ON device_items(imei_1);
+CREATE INDEX idx_invoices_date ON invoices(created_at);
+CREATE INDEX idx_repairs_status ON repair_tickets(status);
